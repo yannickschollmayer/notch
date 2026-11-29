@@ -1,0 +1,166 @@
+diff --git a/VoiceInk/Features/Recording/Presentation/NotchIslandController.swift b/VoiceInk/Features/Recording/Presentation/NotchIslandController.swift
+index 7efd980..c96f299 100644
+--- a/VoiceInk/Features/Recording/Presentation/NotchIslandController.swift
++++ b/VoiceInk/Features/Recording/Presentation/NotchIslandController.swift
+@@ -155,2 +155,4 @@ final class NotchIslandModel: ObservableObject {
+     @Published private(set) var menuOpen = false
++    /// Opened with a click on the parked files: the menu shows the shelf.
++    @Published private(set) var shelfOpen = false
+     /// In the player: the dictation part (language, last dictation) is folded out.
+@@ -174,5 +176,2 @@ final class NotchIslandModel: ObservableObject {
+     @Published private(set) var shelfDraggingOut = false
+-    /// Closed with a click while the pointer is still on it: do not open again on its own until
+-    /// the pointer has left.
+-    var suppressHoverOpen = false
+     /// The pointer just left: the island shrinks with the quicker curve.
+@@ -186,2 +185,4 @@ final class NotchIslandModel: ObservableObject {
+     static let hoverWing: CGFloat = 50
++    static let hoverPeekWing: CGFloat = 14
++    static let hoverPeekDepth: CGFloat = 4
+     static let activeWing: CGFloat = 50
+@@ -266,3 +267,10 @@ final class NotchIslandModel: ObservableObject {
+             .removeDuplicates()
+-            .sink { [weak self] items in self?.shelfItems = items }
++            .sink { [weak self] items in
++                guard let self else { return }
++                self.shelfItems = items
++                // The last parked file is gone: the open shelf closes.
++                if items.isEmpty, self.shelfOpen {
++                    self.closeMenu()
++                }
++            }
+             .store(in: &cancellables)
+@@ -289,2 +297,9 @@ final class NotchIslandModel: ObservableObject {
+         playerShowsDictation = false
++        shelfOpen = false
++        menuOpen = true
++    }
++
++    func openShelf() {
++        playerShowsDictation = false
++        shelfOpen = true
+         menuOpen = true
+@@ -296,2 +311,5 @@ final class NotchIslandModel: ObservableObject {
+         }
++        if shelfOpen {
++            shelfOpen = false
++        }
+         if playerShowsDictation {
+@@ -346,3 +364,6 @@ final class NotchIslandModel: ObservableObject {
+         if fileDrag != nil { return isHovering ? .dropTarget : .dropReady }
+-        if menuOpen { return music != nil ? .player : .menu }
++        if menuOpen {
++            if shelfOpen { return .shelf }
++            return music != nil ? .player : .menu
++        }
+         if fileTask != nil { return .fileTask }
+@@ -350,5 +371,6 @@ final class NotchIslandModel: ObservableObject {
+         if shelfDraggingOut { return .shelf }
+-        if isHovering { return shelfItems.isEmpty ? .hover : .shelf }
+         if music?.isPlaying == true { return .music }
+         if !shelfItems.isEmpty { return .shelfPeek }
++        // Resting the pointer on it only makes it peek out a little; a click opens it.
++        if isHovering { return .hover }
+         return geometry.hasNotch ? .idle : .hidden
+@@ -356,8 +378,2 @@ final class NotchIslandModel: ObservableObject {
+ 
+-    /// Resting the pointer on the notch opens it (menu or player) when nothing else is going on.
+-    var canOpenOnHover: Bool {
+-        !menuOpen && !suppressHoverOpen && fileDrag == nil && fileTask == nil && shelfItems.isEmpty
+-            && !shelfDraggingOut && !assistantVisible && recordingState == .idle
+-    }
+-
+     /// Just wide enough for the parked files (up to four side by side, more scroll).
+@@ -373,2 +389,3 @@ final class NotchIslandModel: ObservableObject {
+         case .hidden, .idle, .music: return geometry.notchHeight
++        case .hover: return geometry.notchHeight + Self.hoverPeekDepth
+         default: return geometry.notchHeight + Self.rowBonus
+@@ -389,3 +406,4 @@ final class NotchIslandModel: ObservableObject {
+         case .hover:
+-            return CGSize(width: width + Self.hoverWing * 2, height: row)
++            // Just peeks out a little around the notch: it reacts, but only a click opens it.
++            return CGSize(width: width + Self.hoverPeekWing * 2, height: height + Self.hoverPeekDepth)
+         case .recording, .processing:
+@@ -671,3 +689,2 @@ final class NotchIslandController {
+     private var hoverExitTask: Task<Void, Never>?
+-    private var hoverOpenTask: Task<Void, Never>?
+     private var collapseResetTask: Task<Void, Never>?
+@@ -1040,3 +1057,2 @@ final class NotchIslandController {
+             }
+-            scheduleHoverOpen()
+             return
+@@ -1044,8 +1060,2 @@ final class NotchIslandController {
+ 
+-        hoverOpenTask?.cancel()
+-        hoverOpenTask = nil
+-        if model.suppressHoverOpen {
+-            model.suppressHoverOpen = false
+-        }
+-
+         if model.isHovering, hoverExitTask == nil {
+@@ -1086,15 +1096,2 @@ final class NotchIslandController {
+ 
+-    /// Opens the notch by itself once the pointer rests on it for a moment, no click needed.
+-    private func scheduleHoverOpen() {
+-        guard hoverOpenTask == nil, model.canOpenOnHover else { return }
+-        hoverOpenTask = Task { @MainActor [weak self] in
+-            try? await Task.sleep(nanoseconds: 160_000_000)
+-            guard let self, !Task.isCancelled else { return }
+-            self.hoverOpenTask = nil
+-            if self.model.canOpenOnHover, self.model.senses(NSEvent.mouseLocation) {
+-                self.model.openMenu()
+-            }
+-        }
+-    }
+-
+     private func modelDidChange() {
+diff --git a/VoiceInk/Features/Recording/Views/NotchIslandView.swift b/VoiceInk/Features/Recording/Views/NotchIslandView.swift
+index fdee3ff..153dd5f 100644
+--- a/VoiceInk/Features/Recording/Views/NotchIslandView.swift
++++ b/VoiceInk/Features/Recording/Views/NotchIslandView.swift
+@@ -139,4 +139,7 @@ struct NotchIslandView: View {
+         let shadowed = !glowAround && !ownOutline && phase != .hidden && phase != .idle && phase != .music
++            && phase != .hover
+         // Not while the screen glow runs around the island: that line would not follow.
+         let pressScale: CGFloat = islandPressed && !joinsScreenGlow ? 0.96 : 1
++        // Resting the pointer on the music or the parked files: it swells a little, a click opens it.
++        let hoverLift: CGFloat = model.isHovering && (phase == .music || phase == .shelfPeek) ? 1.05 : 1
+ 
+@@ -183,3 +186,4 @@ struct NotchIslandView: View {
+         }
+-        .scaleEffect(pressScale, anchor: .top)
++        .scaleEffect(pressScale * hoverLift, anchor: .top)
++        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: hoverLift)
+         .opacity(phase == .hidden ? 0 : 1)
+@@ -271,7 +275,7 @@ struct NotchIslandView: View {
+         switch phase {
+-        case .hidden, .idle, .hover, .music, .shelf, .shelfPeek:
++        case .hidden, .idle, .hover, .music:
+             model.openMenu()
+-        case .menu, .player:
+-            // Stays closed while the pointer is still on it.
+-            model.suppressHoverOpen = true
++        case .shelfPeek:
++            model.openShelf()
++        case .menu, .player, .shelf:
+             model.closeMenu()
+@@ -289,3 +293,3 @@ struct NotchIslandView: View {
+         Group {
+-            if model.music != nil, phase == .music || phase == .hover || phase == .menu {
++            if model.music != nil, phase == .music || phase == .menu {
+                 // One view for all of these, so the cover never blinks between them; it flies into
+@@ -305,5 +309,5 @@ struct NotchIslandView: View {
+             switch phase {
+-            case .music:
++            case .music, .hover:
+                 Color.clear
+-            case .hover, .menu:
++            case .menu:
+                 Image(systemName: "mic.fill")
+@@ -372,3 +376,5 @@ struct NotchIslandView: View {
+                 NotchOrb(mode: .music(playing: model.music?.isPlaying == true), size: 16)
+-            case .hover, .menu:
++            case .hover:
++                Color.clear
++            case .menu:
+                 if let music = model.music {
