@@ -1,0 +1,23 @@
+diff --git a/VoiceInk/Features/Recording/Presentation/NotchIslandController.swift b/VoiceInk/Features/Recording/Presentation/NotchIslandController.swift
+index 32698cc..7efd980 100644
+--- a/VoiceInk/Features/Recording/Presentation/NotchIslandController.swift
++++ b/VoiceInk/Features/Recording/Presentation/NotchIslandController.swift
+@@ -199,3 +199,2 @@ final class NotchIslandModel: ObservableObject {
+     static let nearMargin: CGFloat = 20
+-    static let nearDepth: CGFloat = 26
+     static let liveTextPanelHeight: CGFloat = 57
+@@ -495,5 +494,6 @@ final class NotchIslandModel: ObservableObject {
+ 
+-    /// Close beside and below the notch: enough to wake it, so you never have to touch the top
+-    /// edge of the screen (where macOS brings in the menu bar). Only for hovering; clicks there
+-    /// still go to the app below.
++    /// Close beside the notch: enough to wake it, so you never have to touch the top edge of the
++    /// screen (where macOS brings in the menu bar). Only within the black strip at the top, so tabs
++    /// and toolbars right below it (Chrome, Safari …) are never covered. Only for hovering; clicks
++    /// there still go to the app below.
+     func isNear(_ point: NSPoint) -> Bool {
+@@ -501,3 +501,3 @@ final class NotchIslandModel: ObservableObject {
+         let width = geometry.notchWidth + (Self.hoverWing + Self.nearMargin) * 2
+-        let height = geometry.notchHeight + Self.rowBonus + Self.nearDepth
++        let height = geometry.notchHeight
+         return NSRect(x: frame.midX - width / 2, y: frame.maxY - height, width: width, height: height).contains(point)
