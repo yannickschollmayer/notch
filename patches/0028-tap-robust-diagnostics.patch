@@ -1,0 +1,126 @@
+diff --git a/VoiceInk/Features/Shortcuts/Coordination/FourFingerTapMonitor.swift b/VoiceInk/Features/Shortcuts/Coordination/FourFingerTapMonitor.swift
+index 7dd26af2..4bc212c9 100644
+--- a/VoiceInk/Features/Shortcuts/Coordination/FourFingerTapMonitor.swift
++++ b/VoiceInk/Features/Shortcuts/Coordination/FourFingerTapMonitor.swift
+@@ -71,2 +71,3 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+         var isActive = false
++        /// Own clock (system uptime), so a change in the framework's timestamps cannot break it.
+         var startTime: Double = 0
+@@ -75,2 +76,6 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+         var travel: Float = 0
++        /// Whether every position looked like a real trackpad position (0…1).
++        var positionsValid = true
++        var states: Set<Int32> = []
++        var frames = 0
+     }
+@@ -81,2 +86,4 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+     private var lastTapTime: Double = 0
++    /// The first touch after starting is written to the log once, to see the data macOS delivers.
++    private var loggedFirstTouch = false
+ 
+@@ -168,2 +175,5 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+         isRunning = true
++        lock.lock()
++        loggedFirstTouch = false
++        lock.unlock()
+         if rescanTimer == nil {
+@@ -235,4 +245,8 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+     private func handleFrame(device: UnsafeMutableRawPointer?, touches: UnsafeMutableRawPointer?, count: Int, timestamp: Double) {
++        let now = ProcessInfo.processInfo.systemUptime
+         var down: [(id: Int32, position: SIMD2<Float>)] = []
+-        if let touches, count > 0 {
++        var frameStates: [Int32] = []
++        var firstTouchWords: [Int32]?
++        // A sane number of contacts; anything else means the data changed shape.
++        if let touches, count > 0, count <= 20 {
+             down.reserveCapacity(count)
+@@ -241,3 +255,11 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+                 let state = base.load(fromByteOffset: Self.stateOffset, as: Int32.self)
+-                guard Self.touchingStates.contains(state) else { continue }
++                frameStates.append(state)
++                if index == 0, firstTouchWords == nil {
++                    firstTouchWords = (0..<(Self.touchStride / 4)).map {
++                        base.load(fromByteOffset: $0 * 4, as: Int32.self)
++                    }
++                }
++                // Known states: only fingers on the pad count. Unknown values (the record changed in
++                // a macOS update): every contact counts, so the tap still works.
++                if (0...7).contains(state), !Self.touchingStates.contains(state) { continue }
+                 let id = base.load(fromByteOffset: Self.identifierOffset, as: Int32.self)
+@@ -251,4 +273,10 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+         var shouldFire = false
++        var report: String?
++        var firstTouchReport: String?
+ 
+         lock.lock()
++        if let words = firstTouchWords, !loggedFirstTouch {
++            loggedFirstTouch = true
++            firstTouchReport = "first touch count=\(count) timestamp=\(timestamp) words=\(words)"
++        }
+         var gesture = gestures[key] ?? Gesture()
+@@ -258,12 +286,18 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+                 gesture.isActive = true
+-                gesture.startTime = timestamp
++                gesture.startTime = now
+             }
++            gesture.frames += 1
+             gesture.maxFingers = max(gesture.maxFingers, down.count)
++            gesture.states.formUnion(frameStates)
+             for touch in down {
++                let position = touch.position
++                let plausible = position.x.isFinite && position.y.isFinite
++                    && (-0.2...1.2).contains(position.x) && (-0.2...1.2).contains(position.y)
++                if !plausible { gesture.positionsValid = false }
+                 if let origin = gesture.origins[touch.id] {
+-                    let delta = touch.position - origin
++                    let delta = position - origin
+                     let distance = (delta.x * delta.x + delta.y * delta.y).squareRoot()
+-                    gesture.travel = max(gesture.travel, distance)
++                    if distance.isFinite { gesture.travel = max(gesture.travel, distance) }
+                 } else {
+-                    gesture.origins[touch.id] = touch.position
++                    gesture.origins[touch.id] = position
+                 }
+@@ -271,11 +305,25 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+         } else if gesture.isActive {
+-            let duration = timestamp - gesture.startTime
+-            if gesture.maxFingers == requiredFingers,
+-                duration <= maxTapDuration,
+-                gesture.travel <= maxTravel,
+-                timestamp - lastTapTime >= cooldown
+-            {
+-                lastTapTime = timestamp
++            let duration = now - gesture.startTime
++            // Without believable positions the distance means nothing: then only time decides.
++            let still = !gesture.positionsValid || gesture.travel <= maxTravel
++            let result: String
++            if gesture.maxFingers != requiredFingers {
++                result = "fingers"
++            } else if duration > maxTapDuration {
++                result = "too-long"
++            } else if !still {
++                result = "moved"
++            } else if now - lastTapTime < cooldown {
++                result = "cooldown"
++            } else {
++                result = "tap"
++                lastTapTime = now
+                 shouldFire = true
+             }
++            if gesture.maxFingers >= 3 {
++                let ms = Int(duration * 1000)
++                report = "gesture fingers=\(gesture.maxFingers) ms=\(ms) travel=\(gesture.travel) "
++                    + "positions=\(gesture.positionsValid) states=\(gesture.states.sorted()) "
++                    + "frames=\(gesture.frames) result=\(result)"
++            }
+             gesture = Gesture()
+@@ -285,2 +333,9 @@ final class FourFingerTapMonitor: @unchecked Sendable {
+ 
++        if let firstTouchReport {
++            logger.notice("\(firstTouchReport, privacy: .public)")
++        }
++        if let report {
++            logger.notice("\(report, privacy: .public)")
++        }
++
+         if shouldFire {
