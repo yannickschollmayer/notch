@@ -1,0 +1,5 @@
+run: 19
+commit: f393b315f201c5ac6982d936e6d7b9f92e7d17cd
+status: failure
+url: https://github.com/yannickschollmayer/notch/actions/runs/49266860703
+time: 2026-12-14T10:54:46Z
